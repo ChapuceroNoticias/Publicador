@@ -37,6 +37,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 APP = Path(__file__).resolve().parent
+VERSION_EN_EJECUCION = (APP / "version.txt").read_text(encoding="utf-8").strip()
 RAIZ = APP.parent
 CONFIG_PATH = RAIZ / "config.json"
 DATOS = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "PublicadorChapucero"
@@ -290,18 +291,25 @@ def renderizar(video, capa, salida, desde):
         creationflags=SIN_VENTANA))
     v = datos["streams"][0]
     W, H = int(v["width"]), int(v["height"])
-    dur = float(v.get("duration") or datos["format"]["duration"])
+    duracion = v.get("duration")
+    dur = float(duracion if duracion not in (None, "N/A", "0", "0.000000") else datos["format"]["duration"])
+    if not 0 < dur < float("inf"):
+        raise RuntimeError("Duración de video inválida para publicidad QR.")
     inicio = max(0, dur - 5)
     qr = APP / "assets" / "publicidad_qr.png"
     if not qr.is_file():
         raise RuntimeError("No se encontró la imagen de publicidad QR.")
     activar = f":enable='gte(t,{desde:.3f})'" if desde > 0 else ""
-    filtro = (f"[1:v]scale={W}:-1[t];[0:v][t]overlay=0:0{activar}[tit];"
+    # Normalizar el reloj del video y arrancar el fundido en el reloj local del QR.
+    # La imagen permanece opaca hasta el último fotograma del video principal.
+    filtro = (f"[0:v]setpts=PTS-STARTPTS[base];"
+              f"[1:v]scale={W}:-1[t];[base][t]overlay=0:0{activar}[tit];"
               f"[2:v]scale={W}:{H},setsar=1,format=rgba,"
-              f"fade=t=in:st={inicio:.6f}:d=0.5:alpha=1[qr];"
-              f"[tit][qr]overlay=0:0:enable='gte(t,{inicio:.6f})':shortest=1[v]")
+              f"fade=t=in:st=0:d=0.5:alpha=1,setpts=PTS-STARTPTS+{inicio:.9f}/TB[qr];"
+              f"[tit][qr]overlay=0:0:enable='gte(t,{inicio:.9f})':eof_action=repeat:shortest=1[v]")
+    log(f"Publicidad QR {VERSION_EN_EJECUCION}: duración={dur:.3f}s, inicio={inicio:.3f}s, imagen={qr}")
     base = ["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(capa),
-            "-loop", "1", "-i", str(qr), "-filter_complex_threads", "1",
+            "-loop", "1", "-framerate", "60", "-i", str(qr), "-filter_complex_threads", "1",
             "-filter_complex", filtro, "-map", "[v]", "-map", "0:a?"]
     fin = ["-c:a", "copy", "-movflags", "+faststart", str(salida)]
     r = subprocess.run(base + codificador() + fin, capture_output=True, text=True, creationflags=SIN_VENTANA)
@@ -348,7 +356,7 @@ def trabajo_titulo(tid, file_id, nombre, modificado, desde, png_b64):
             raise RuntimeError(f"Drive rechazó la subida (HTTP {r.status_code}): {r.text[:200]}")
 
         borrar_cache_de(file_id)   # el archivo cambió: la próxima vez se ve la versión nueva
-        actualizar_trabajo(tid, estado="listo", mensaje="Título cambiado ✓", fin=time.time())
+        actualizar_trabajo(tid, estado="listo", mensaje="Título y publicidad QR aplicados ✓", fin=time.time())
         log(f"Título cambiado: {nombre} ({file_id})")
     except Exception as e:
         log(f"Error cambiando título de {nombre}: {traceback.format_exc()}")
@@ -698,7 +706,7 @@ def assets(nombre: str):
 
 @app.get("/api/vivo")
 def vivo():
-    return {"ok": True, "version": (APP / "version.txt").read_text(encoding="utf-8").strip()}
+    return {"ok": True, "version": VERSION_EN_EJECUCION}
 
 
 @app.get("/api/config")
@@ -706,7 +714,7 @@ def ver_config():
     cfg = leer_config()
     return {"n8n_url": cfg.get("n8n_url", ""), "tiene_clave": bool(cfg.get("clave")),
             "gpu_nvenc": cfg.get("gpu_nvenc", False),
-            "version": (APP / "version.txt").read_text(encoding="utf-8").strip()}
+            "version": VERSION_EN_EJECUCION}
 
 
 @app.post("/api/config")

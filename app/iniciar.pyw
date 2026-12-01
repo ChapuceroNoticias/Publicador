@@ -78,11 +78,16 @@ def actualizar():
         origen = tmp / "nuevo" / "app" if (tmp / "nuevo" / "app").is_dir() else tmp / "nuevo"
         if not (origen / "publicador.py").exists():
             raise RuntimeError("el app.zip no trae publicador.py")
+        if (origen / "version.txt").read_text(encoding="utf-8").strip() != nueva:
+            raise RuntimeError("La versión de app.zip no coincide con version.txt")
+        if not (origen / "assets" / "publicidad_qr.png").is_file():
+            raise RuntimeError("Falta publicidad_qr.png en app.zip")
         for p in origen.rglob("*"):
-            if p.is_file():
+            if p.is_file() and p != origen / "version.txt":
                 dest = APP / p.relative_to(origen)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(p, dest)
+        shutil.copy2(origen / "version.txt", APP / "version.txt")
         shutil.rmtree(tmp, ignore_errors=True)
         log("Actualización lista")
     except Exception as e:
